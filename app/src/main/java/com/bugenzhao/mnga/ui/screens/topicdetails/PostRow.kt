@@ -87,6 +87,7 @@ import com.bugenzhao.mnga.model.TopicDetailsActionModel
 import com.bugenzhao.mnga.model.VotesModel
 import com.bugenzhao.mnga.model.ViewingImageModel
 import com.bugenzhao.mnga.model.display
+import com.bugenzhao.mnga.model.isAnonymous
 import com.bugenzhao.mnga.protos.datamodel.Device
 import com.bugenzhao.mnga.protos.datamodel.Forum
 import com.bugenzhao.mnga.protos.datamodel.ForumId
@@ -456,7 +457,7 @@ private fun PostRowHeader(
                 DateTimeText(timestampSeconds = post.postDate)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (user != null && user.name.anonymous.isEmpty()) {
+                if (user != null && !user.name.isAnonymous()) {
                     UserDetailsLine(user = user, showRegDate = showRegDate)
                 }
                 Spacer(Modifier.weight(1f))
@@ -499,7 +500,9 @@ private fun PostRowAvatar(
 ) {
     AvatarImage(
         url = user?.avatarUrl,
-        name = user?.name?.display()?.ifEmpty { null } ?: post.authorId,
+        name = user?.name?.display()?.ifEmpty { null }
+            ?: com.bugenzhao.mnga.model.anonymousDisplayName(post.authorId)
+            ?: post.authorId,
         size = size,
         modifier = Modifier
             .clip(CircleShape)
@@ -534,7 +537,7 @@ private fun PostRowUserName(
     ) {
         val name = user?.name
         val displayed = when {
-            name == null -> post.authorId
+            name == null -> com.bugenzhao.mnga.model.anonymousDisplayName(post.authorId) ?: post.authorId
             showId -> name.normal.ifEmpty { post.authorId }
             else -> name.display()
         }
@@ -809,6 +812,8 @@ private fun BlockedContent(
     val blocked = App.blockWords.blocked(blockContent)
     var revealed by remember(post.id) { mutableStateOf(false) }
 
+    val postScalePercent by App.prefs.postContentFontScalePercent.flow.collectAsState()
+    val postScale = com.bugenzhao.mnga.ui.theme.FontScale.scaleFactor(postScalePercent)
     val overlayColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
 
     Box(
@@ -828,11 +833,11 @@ private fun BlockedContent(
                 }
             },
     ) {
-        // 正文最小高度：两行正文（16sp × 行高 1.5），避免单行内容显得局促。
+        // 正文最小高度：随正文字号缩放（默认 48dp），避免单行内容显得局促。
         PostContent(
             post = post,
             env = ContentEnv(actions = contentActions),
-            modifier = Modifier.heightIn(min = 48.dp),
+            modifier = Modifier.heightIn(min = (48f * postScale).coerceAtLeast(36f).dp),
         )
     }
 }
