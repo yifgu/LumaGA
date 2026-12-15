@@ -16,6 +16,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  RELEASE_REPOSITORY: ${{ github.repository }}
+
 jobs:
   build:
     name: Build release APK
@@ -24,6 +27,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.release.outputs.version }}
+      version_code: ${{ steps.release.outputs.version_code }}
     steps:
       - uses: actions/checkout@v5
 
@@ -67,10 +71,12 @@ jobs:
           EOF
 
       - name: Run local unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: |
+          python3 -m unittest discover -s scripts/tests
+          ./gradlew "-PlumaReleaseRepository=$RELEASE_REPOSITORY" testDebugUnitTest :app:compileDebugAndroidTestKotlin --stacktrace
 
       - name: Build
-        run: ./gradlew assembleRelease --stacktrace
+        run: ./gradlew "-PlumaReleaseRepository=$RELEASE_REPOSITORY" assembleRelease --stacktrace
 
       - name: Verify signed release APK
         id: release
@@ -84,6 +90,7 @@ jobs:
           "$BUILD_TOOLS/apksigner" verify --verbose "$APK"
           "$BUILD_TOOLS/aapt" dump badging "$APK" | grep -F "versionCode='$VERSION_CODE' versionName='$VERSION'"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK
         uses: actions/upload-artifact@v6
@@ -99,6 +106,9 @@ jobs:
     needs: build
     if: github.event_name == 'workflow_dispatch' && inputs.publish_release
     runs-on: ubuntu-latest
+    concurrency:
+      group: publish-${{ github.repository }}
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: write
@@ -108,17 +118,21 @@ jobs:
       - name: Download verified APK and publish
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          GH_REPO: ${{ env.RELEASE_REPOSITORY }}
           RUN_ID: ${{ github.run_id }}
           RELEASE_SHA: ${{ github.sha }}
           VERSION: ${{ needs.build.outputs.version }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
         run: |
           TAG_REFS="$(git ls-remote --tags origin "refs/tags/v$VERSION")"
           test -z "$TAG_REFS" || { echo "::error::Release tag already exists; refusing to publish."; exit 1; }
           gh run download "$RUN_ID" --name app-release --dir release
           APK="release/LumaGA_${VERSION}.apk"
           test -f "$APK"
-          NOTES_FILE="$RUNNER_TEMP/release-notes.txt"
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          python3 scripts/check-release-version.py "$GH_REPO" "$VERSION" "$VERSION_CODE" \
+            "$BUILD_TOOLS/aapt" release/published-history.apk
+          NOTES_FILE="release/release-notes.txt"
           awk -v ver="$VERSION" '
             index($0, "## [" ver "]") == 1 { insec = 1; next }
             insec && $0 ~ /^## \[/ { exit }

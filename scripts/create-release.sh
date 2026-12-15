@@ -42,7 +42,10 @@ gh auth status >/dev/null 2>&1 || { echo "gh 未登录，请先 gh auth login"; 
 [ -f "$GRADLE_FILE" ] || { echo "找不到 $GRADLE_FILE"; exit 1; }
 
 REMOTE="$(git -C "$ROOT" remote get-url origin | sed -E 's#.*github.com[:/]##; s#\.git$##')"
-[ -n "$REMOTE" ] || { echo "无法解析 origin 仓库"; exit 1; }
+[[ "$REMOTE" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9._-]{1,100}$ &&
+   "${REMOTE#*/}" != "." && "${REMOTE#*/}" != ".." ]] ||
+  { echo "无法解析 GitHub origin 仓库"; exit 1; }
+command -v aapt >/dev/null || { echo "需要 Android SDK 的 aapt 校验 APK"; exit 1; }
 
 # 工作区必须干净：版本号由本脚本统一修改，避免混入无关改动
 if [ -n "$(git -C "$ROOT" status --porcelain)" ]; then
@@ -55,18 +58,18 @@ fi
 "$ROOT/scripts/bump-version.sh" "$KIND" --push
 
 VERSION_NAME="$(grep -o 'versionName = "[0-9.]*"' "$GRADLE_FILE" | grep -o '[0-9.]*')"
+VERSION_CODE="$(grep -o 'versionCode = [0-9]*' "$GRADLE_FILE" | grep -o '[0-9]*')"
 TAG="v$VERSION_NAME"
 echo "==> 发布版本 $TAG"
 
 # 2. 构建正式签名 APK
-APK="$ROOT/app/build/outputs/apk/release/app-release.apk"
-BUILT=0
+APK="$ROOT/app/build/outputs/apk/release/LumaGA_${VERSION_NAME}.apk"
 
 if [ -f "$SIGNING_DIR/$PROPS_NAME" ] && [ -f "$SIGNING_DIR/$KEYSTORE_NAME" ]; then
   echo "==> 本地构建（使用 ${SIGNING_DIR}）"
   cp "$SIGNING_DIR/$PROPS_NAME" "$ROOT/app/$PROPS_NAME"
   cp "$SIGNING_DIR/$KEYSTORE_NAME" "$ROOT/app/$KEYSTORE_NAME"
-  GRADLE_ARGS=("$ROOT/gradlew" -p "$ROOT" :app:assembleRelease --offline -x lint)
+  GRADLE_ARGS=("$ROOT/gradlew" -p "$ROOT" "-PlumaReleaseRepository=$REMOTE" :app:assembleRelease --offline -x lint)
   if [ -d "$ROOT/.gradle-home" ]; then
     GRADLE_USER_HOME="$ROOT/.gradle-home" "${GRADLE_ARGS[@]}"
   else
@@ -74,7 +77,6 @@ if [ -f "$SIGNING_DIR/$PROPS_NAME" ] && [ -f "$SIGNING_DIR/$KEYSTORE_NAME" ]; th
   fi
   rm -f "$ROOT/app/$PROPS_NAME" "$ROOT/app/$KEYSTORE_NAME"
   [ -f "$APK" ] || { echo "本地构建失败：未生成 $APK"; exit 1; }
-  BUILT=1
 else
   echo "==> 本地签名材料不可用，等待 CI 构建..."
   HEAD="$(git -C "$ROOT" rev-parse HEAD)"
@@ -87,32 +89,23 @@ else
   [ -n "${RUN_ID:-}" ] || { echo "找不到对应 push 的 CI 运行"; exit 1; }
   gh -R "$REMOTE" run watch "$RUN_ID" --exit-status >/dev/null
   DL_DIR="$(mktemp -d)"
-  gh -R "$REMOTE" run download "$RUN_ID" --dir "$DL_DIR" >/dev/null
-  APK="$(find "$DL_DIR" -name '*.apk' | head -1)"
-  [ -n "$APK" ] || { echo "CI artifact 中没有 APK"; exit 1; }
-  BUILT=1
+  gh -R "$REMOTE" run download "$RUN_ID" --name app-release --dir "$DL_DIR" >/dev/null
+  APK="$DL_DIR/LumaGA_${VERSION_NAME}.apk"
+  [ -f "$APK" ] || { echo "CI artifact 中没有 APK"; exit 1; }
 fi
 
 # 3. 校验 APK 版本号与预期一致
-if command -v aapt >/dev/null; then
-  BADGING="$(aapt dump badging "$APK" 2>/dev/null | grep -E "versionCode|versionName")"
-  echo "$BADGING"
-  echo "$BADGING" | grep -q "versionCode='$((VERSION_NAME))'" 2>/dev/null || \
-    echo "$BADGING" | grep -q "versionCode='$(
-      IFS='.' read -r M1 M2 M3 <<<"$VERSION_NAME"
-      echo $((M1 * 10000 + M2 * 100 + M3))
-    )'" || {
-      echo "警告: APK 版本号与预期 ($VERSION_NAME) 不一致！"; exit 1
-    }
-fi
+aapt dump badging "$APK" | grep -F "versionCode='$VERSION_CODE' versionName='$VERSION_NAME'"
+python3 "$ROOT/scripts/check-release-version.py" "$REMOTE" "$VERSION_NAME" "$VERSION_CODE" \
+  "$(command -v aapt)" "$(dirname "$APK")/published-history.apk"
 
 # 4. 打 tag 并推送
-if ! git -C "$ROOT" rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-  git -C "$ROOT" tag -a "$TAG" -m "LumaGA $TAG"
-  git -C "$ROOT" push origin "$TAG"
-fi
+TAG_REFS="$(git -C "$ROOT" ls-remote --tags origin "refs/tags/$TAG")"
+[ -z "$TAG_REFS" ] || { echo "发布标签已存在：$TAG"; exit 1; }
+git -C "$ROOT" tag -a "$TAG" -m "LumaGA $TAG"
+git -C "$ROOT" push origin "$TAG"
 
-# 5. 创建 GitHub Release（已存在则仅更新 APK）
+# 5. 创建 GitHub Release（不覆盖已有发布）
 # 优先使用 CHANGELOG.md 中对应版本章节作为正文；没有该章节则回退到
 # 自动生成的 notes。发布前记得先在 CHANGELOG.md 顶部补好新版本条目
 # 并提交（脚本要求工作区干净）。
@@ -139,15 +132,7 @@ else
   echo "==> CHANGELOG.md 中没有 $VERSION_NAME 的条目，使用自动生成的 notes"
 fi
 
-if gh -R "$REMOTE" release create "$TAG" "${RELEASE_ARGS[@]}" "$APK"; then
-  echo "==> Release 已创建"
-else
-  echo "==> Release 已存在，更新 APK"
-  gh -R "$REMOTE" release upload "$TAG" "$APK" --clobber
-  if [ -n "$NOTES_FILE" ]; then
-    gh -R "$REMOTE" release edit "$TAG" --notes-file "$NOTES_FILE" >/dev/null || true
-  fi
-fi
+gh -R "$REMOTE" release create "$TAG" --verify-tag "${RELEASE_ARGS[@]}" "$APK"
 [ -z "$NOTES_FILE" ] || rm -f "$NOTES_FILE"
 
 # 6. 验证

@@ -6,6 +6,15 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val releaseRepository = providers.gradleProperty("lumaReleaseRepository")
+    .orElse("yifgu/LumaGA").get()
+require(
+    Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9._-]{1,100}")
+        .matches(releaseRepository) && releaseRepository.substringAfter('/') !in setOf(".", ".."),
+) {
+    "lumaReleaseRepository must be a GitHub owner/repository, not a URL"
+}
+
 android {
     namespace = "com.bugenzhao.mnga"
     compileSdk = 36
@@ -25,8 +34,9 @@ android {
         applicationId = "com.bugenzhao.mnga"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10122
-        versionName = "1.1.22"
+        versionCode = 10203
+        versionName = "1.2.3"
+        buildConfigField("String", "RELEASE_REPOSITORY", "\"$releaseRepository\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

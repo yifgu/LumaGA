@@ -1,7 +1,9 @@
 package com.bugenzhao.mnga
 
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -11,14 +13,19 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import com.bugenzhao.mnga.model.SchemesModel
-import com.bugenzhao.mnga.storage.PreferencesStorage
+import androidx.compose.runtime.mutableStateListOf
+import com.bugenzhao.mnga.model.NavigationIdentifier
 import com.bugenzhao.mnga.storage.ColorSchemeMode
-import com.bugenzhao.mnga.ui.root.LumaGARoot
 import com.bugenzhao.mnga.ui.nav.Route
+import com.bugenzhao.mnga.ui.nav.RouteCodec
+import com.bugenzhao.mnga.ui.nav.toRoute
+import com.bugenzhao.mnga.ui.root.LumaGARoot
 import com.bugenzhao.mnga.ui.theme.isDarkTheme
+import com.bugenzhao.mnga.util.Constants
 
 open class MainActivity : ComponentActivity() {
+    private val pendingLinks = mutableStateListOf<Route>()
+    private var skipClipboardOnResume = false
 
     protected open fun initialRoute(): Route? = Route.ForumList
 
@@ -29,7 +36,13 @@ open class MainActivity : ComponentActivity() {
             return
         }
         enableEdgeToEdge()
-        handleIntent(intent)
+        if (savedInstanceState == null) {
+            skipClipboardOnResume = this is ScreenActivity && ScreenActivity.isFromDeepLink(intent)
+            queueDeepLink(intent)
+        } else {
+            savedInstanceState.getStringArrayList(PENDING_LINKS)
+                ?.mapNotNullTo(pendingLinks, RouteCodec::decode)
+        }
         setContent {
             val prefs = App.prefs
             val colorScheme by prefs.colorSchemeRaw.flow.collectAsState()
@@ -55,21 +68,46 @@ open class MainActivity : ComponentActivity() {
                     else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
             LumaGARoot(
-                onNewIntent = { handleIntent(it) },
                 initialRoute = route,
                 navigationActivity = this,
+                pendingLinks = pendingLinks,
             )
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        handleIntent(intent)
+        queueDeepLink(intent)
     }
 
-    private fun handleIntent(intent: Intent?) {
-        val uri = intent?.data ?: return
-        if (App.schemes.canNavigateTo(uri)) App.schemes.navigateTo(uri)
+    override fun onResume() {
+        super.onResume()
+        if (skipClipboardOnResume) {
+            App.clipboardGeneration = App.foregroundGeneration
+            skipClipboardOnResume = false
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putStringArrayList(PENDING_LINKS, ArrayList(pendingLinks.map(RouteCodec::encode)))
+    }
+
+    private fun queueDeepLink(intent: Intent) {
+        val uri = intent.getStringExtra(EXTRA_LINK)?.let(Uri::parse) ?: return
+        if (uri.scheme != Constants.MNGA.scheme) return
+        NavigationIdentifier.parse(uri)?.toRoute()?.let(pendingLinks::add)
+    }
+
+    companion object {
+        private const val EXTRA_LINK = "com.bugenzhao.mnga.DEEP_LINK"
+        private const val PENDING_LINKS = "pendingDeepLinks"
+
+        internal fun deepLinkIntent(context: Context, uri: Uri): Intent =
+            Intent(Intent.ACTION_MAIN)
+                .setClass(context, MainActivity::class.java)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(EXTRA_LINK, uri.toString())
     }
 }

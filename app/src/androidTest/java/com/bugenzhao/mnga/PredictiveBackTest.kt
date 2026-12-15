@@ -1,5 +1,7 @@
 package com.bugenzhao.mnga
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import androidx.activity.BackEventCompat
@@ -10,6 +12,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import com.bugenzhao.mnga.storage.ColorSchemeMode
 import com.bugenzhao.mnga.storage.ThemeColor
 import com.bugenzhao.mnga.ui.nav.Navigator
@@ -21,6 +28,7 @@ import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,6 +36,37 @@ import org.junit.runner.RunWith
 /** Exercises the production NavHost without adding a Compose test dependency. */
 @RunWith(AndroidJUnit4::class)
 class PredictiveBackTest {
+
+    @Test
+    @SdkSuppress(maxSdkVersion = 33)
+    fun viewLinksArePushedIntoTheExistingProductionNavHost() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val device = UiDevice.getInstance(instrumentation)
+        fun openForum(id: String) {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("mnga://forum/f/$id"))
+                    .addCategory(Intent.CATEGORY_BROWSABLE)
+                    .setPackage(context.packageName)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+        fun awaitForum(id: String) {
+            assertTrue(device.wait(Until.hasObject(By.text("#$id")), 10_000))
+        }
+
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var root: MainActivity
+            scenario.onActivity { root = it }
+            openForum("mnga_test_previous")
+            awaitForum("mnga_test_previous")
+            openForum("mnga_test_next")
+            awaitForum("mnga_test_next")
+            device.pressBack()
+            awaitForum("mnga_test_previous")
+            scenario.onActivity { assertSame(root, it) }
+        }
+    }
 
     @Test
     fun rootWithoutArgumentsStaysInMirroredStack() = withNavigation { scenario, navigator ->
