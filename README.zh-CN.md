@@ -30,9 +30,8 @@ NGA（bbs.nga.cn）论坛的 Android 第三方客户端，[MNGA](https://github.
 
 ## 使用说明
 
-- 到 [Releases](https://github.com/Duzc01/LumaGA/releases) 页面下载最新版本：
-  - `app-release.apk` —— 正式版（签名安装包，推荐）
-  - `app-debug.apk` —— 调试版（每次 push 由 CI 构建）
+- 到 [Releases](https://github.com/yifgu/LumaGA/releases) 页面下载签名安装包 `LumaGA_<version>.apk`。
+- 覆盖更新要求安装包签名一致；请勿假设上游或其他分支的 APK 可以覆盖安装。
 - 安装后打开 App，在首页登录 NGA 账号即可浏览版块、帖子与短消息。
 - Android 14+ 采用与 [LibChecker](https://github.com/LibChecker/LibChecker) 相同的系统跨 Activity 预测性返回：每个页面由内部 Activity 承载，取消手势保留当前页，完成手势返回上一页，不依赖应用收到手势进度。此前单 Activity 的 Navigation Compose 在所报告的 HONOR 设备上收不到进度。Android 13 及以下保留原有页面导航；主页在 Android 13+ 由系统处理返回，Android 12 及以下保留双击返回退出。Android 13–14 需在开发者选项中开启预测性返回动画。
 - 请在真机测试「主页 → 个人中心 → 设置 → 关于」的左右边缘手势取消/完成、工具栏及按钮返回、弹窗关闭，以及返回帖子后的滚动位置；仅向 AndroidX 注入返回事件的测试不能验证系统预览动画。
@@ -106,8 +105,10 @@ rust/gen-kotlin-protos.sh   # 仅当 rust/protos/ 变更时
   push 和手动构建使用仓库 Secrets 中的 `LUMA_KEYSTORE_BASE64`、`LUMA_STORE_PASSWORD` 和 `LUMA_KEY_PASSWORD` 签名（密钥别名为 `luma`）；PR 构建不签名。
   工作流合入默认分支后，打开 **Actions → CI → Run workflow**，选择待构建分支（通常为 `main`），点击 **Run workflow**。
   运行成功后，从详情页下载 `app-release` 并解压得到 `LumaGA_<version>.apk`。
-  如需同时发布 GitHub Release，手动运行时启用 **publish_release**。单元测试和构建成功后，CI 校验 APK 签名和版本，在构建提交上创建 `v<version>` 并上传 APK，发布说明取自 CHANGELOG。
-  仅构建时保持该选项关闭；已有 Release 不会被覆盖。
+  如需同时发布 GitHub Release，手动运行时启用 **publish_release**。CI 校验 APK 签名，并确认两个版本字段均高于已发布 APK 的历史最高版本（不只对比最新发布），然后在构建提交上创建 `v<version>` 并上传 APK，发布说明取自 CHANGELOG。
+  仅构建时保持该选项关闭；已有 Release 不会被覆盖。本分支的版本号应独立于上游递增。
+- `scripts/create-release.sh` 使用相同的已发布 APK 历史版本检查。
+- 本地构建的应用内更新仓库默认为 `yifgu/LumaGA`，可用 Gradle 参数 `-PlumaReleaseRepository=owner/repo` 覆盖。本地发布脚本从 origin 设置该参数；CI 使用当前工作流所在仓库作为更新和发布仓库。
 - [rust.yml](.github/workflows/rust.yml)：`rust/` 变更时重编译三个 ABI 的 `liblogic.so` 并运行 Rust 单元测试。
 
 ## 登录说明

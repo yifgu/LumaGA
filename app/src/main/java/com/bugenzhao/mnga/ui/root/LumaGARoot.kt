@@ -20,6 +20,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -27,6 +29,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.flowWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -38,6 +41,7 @@ import com.bugenzhao.mnga.ui.nav.Navigator
 import com.bugenzhao.mnga.ui.nav.Route
 import com.bugenzhao.mnga.ui.nav.RouteCodec
 import com.bugenzhao.mnga.ui.nav.TopicListMode
+import com.bugenzhao.mnga.ui.nav.toRoute
 import com.bugenzhao.mnga.ui.screens.favorites.FavoritesScreen
 import com.bugenzhao.mnga.ui.screens.forumlist.ForumListScreen
 import com.bugenzhao.mnga.ui.screens.history.HistoryScreen
@@ -58,9 +62,9 @@ import kotlinx.coroutines.flow.filter
 /** Root composable: theme, navigation stack and global overlays. */
 @Composable
 fun LumaGARoot(
-    onNewIntent: (android.content.Intent) -> Unit,
     initialRoute: Route = Route.ForumList,
     navigationActivity: android.app.Activity? = null,
+    pendingLinks: SnapshotStateList<Route>? = null,
 ) {
     val prefs = App.prefs
     val themeColor by prefs.themeColorRaw.flow.collectAsState()
@@ -104,9 +108,23 @@ fun LumaGARoot(
         // focus has settled.
         val view = androidx.compose.ui.platform.LocalView.current
         val lifecycleOwner = LocalLifecycleOwner.current
+        if (pendingLinks != null) {
+            LaunchedEffect(lifecycleOwner, navigator) {
+                lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    snapshotFlow { pendingLinks.toList() }.collect { routes ->
+                        for (route in routes) {
+                            App.clipboardGeneration = App.foregroundGeneration
+                            navigator.push(route)
+                            pendingLinks.removeAt(0)
+                        }
+                    }
+                }
+            }
+        }
         fun checkClipboardOnForeground() {
             if (view.hasWindowFocus() &&
                 lifecycleOwner.lifecycle.currentState == Lifecycle.State.RESUMED &&
+                pendingLinks.isNullOrEmpty() &&
                 App.clipboardGeneration != App.foregroundGeneration
             ) {
                 App.clipboardGeneration = App.foregroundGeneration
@@ -432,18 +450,7 @@ private fun DeepLinkDestination(navigator: Navigator) {
     if (lifecycleState != Lifecycle.State.RESUMED) return
     val id = navID ?: return
     LaunchedEffect(id) {
-        when (id) {
-            is NavigationIdentifier.TopicID ->
-                navigator.push(Route.TopicDetails(topicId = id.tid, fav = id.fav))
-            is NavigationIdentifier.PostID ->
-                navigator.push(Route.TopicDetails(topicId = "", postId = id.pid))
-            is NavigationIdentifier.ForumID ->
-                navigator.push(Route.TopicList(forumId = id.id))
-            is NavigationIdentifier.UserID ->
-                navigator.push(Route.UserProfile(userId = id.uid))
-            is NavigationIdentifier.UserNameID ->
-                navigator.push(Route.UserProfile(userName = id.name))
-        }
+        navigator.push(id.toRoute())
         App.schemes.dismiss()
     }
 }

@@ -92,7 +92,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bugenzhao.mnga.App
-import com.bugenzhao.mnga.logicCall
 import com.bugenzhao.mnga.model.GenericPostModel
 import com.bugenzhao.mnga.model.NavigationIdentifier
 import com.bugenzhao.mnga.model.PlusFeature
@@ -111,10 +110,8 @@ import com.bugenzhao.mnga.protos.datamodel.PostId
 import com.bugenzhao.mnga.protos.datamodel.Topic
 import com.bugenzhao.mnga.protos.datamodel.postIdOrNull
 import com.bugenzhao.mnga.protos.service.AsyncRequest
-import com.bugenzhao.mnga.protos.service.SyncRequest
 import com.bugenzhao.mnga.protos.service.TopicDetailsRequest
 import com.bugenzhao.mnga.protos.service.TopicDetailsResponse
-import com.bugenzhao.mnga.protos.service.UpdateTopicProgressRequest
 import com.bugenzhao.mnga.storage.TopicResumeFrom
 import com.bugenzhao.mnga.ui.components.DateTimeText
 import com.bugenzhao.mnga.ui.components.hotAccentColor
@@ -129,11 +126,9 @@ import com.bugenzhao.mnga.util.Haptics
 import com.bugenzhao.mnga.util.L
 import java.util.Date
 import kotlin.math.abs
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Topic details reading screen, ported from `Shared/Views/TopicDetailsView.swift`.
@@ -503,12 +498,7 @@ fun TopicDetailsScreen(
         }
     }
 
-    // Sync reading progress when leaving the screen.
-    DisposableEffect(route) {
-        onDispose {
-            syncTopicProgress(topic, currentViewingFloor)
-        }
-    }
+    PersistTopicProgressOnPause(currentViewingFloor, topic = { topic })
 
     // Titles: subject + mode subtitle / forum name.
     val title = topic.subject.content.ifEmpty { L.str(context, "Topic %@", topic.id) }
@@ -1089,11 +1079,11 @@ class CurrentViewingFloor {
 
     fun appear(floor: Int) {
         floors.add(floor)
+        highestSeen = maxOf(highestSeen ?: 0, floor)
     }
 
     fun disappear(floor: Int) {
         floors.remove(floor)
-        highestSeen = maxOf(highestSeen ?: 0, floor)
     }
 }
 
@@ -1258,30 +1248,6 @@ internal fun buildTopicDetailsDataSource(
         finishOnError = finishOnError,
         initialPage = initialPage,
     )
-
-/** Fire-and-forget reading-progress sync, run off the main thread. */
-private fun syncTopicProgress(topic: Topic, viewing: CurrentViewingFloor) {
-    if (topic.id.isEmpty() || topic.id.startsWith("mnga_")) return
-    val seen = viewing.highestSeen ?: 0
-    val highest = maxOf(if (topic.hasHighestViewedFloor()) topic.highestViewedFloor else 0, seen)
-    val current = viewing.currentLowest ?: 0
-    appScope.launch {
-        withContext(Dispatchers.IO) {
-            runCatching {
-                logicCall(
-                    SyncRequest.newBuilder()
-                        .setUpdateTopicProgress(
-                            UpdateTopicProgressRequest.newBuilder()
-                                .setTopicId(topic.id)
-                                .setHighestFloor(highest)
-                                .setCurrentFloor(current)
-                        )
-                        .build()
-                )
-            }
-        }
-    }
-}
 
 private fun openInBrowser(context: android.content.Context, topic: Topic) {
     val navID = NavigationIdentifier.TopicID(topic.id, topic.fav.takeIf { it.isNotEmpty() })

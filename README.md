@@ -18,9 +18,9 @@ Home | Topic list | Topic detail | Topic detail
 
 ## Usage
 
-- Download the latest APK from the [Releases](https://github.com/Duzc01/LumaGA/releases) page:
-  - `app-release.apk` — signed release build (recommended)
-  - `app-debug.apk` — debug build (built by CI on every push)
+- Download the signed `LumaGA_<version>.apk` from [Releases](https://github.com/yifgu/LumaGA/releases).
+- Updating an installed APK requires the same signing identity. Do not assume
+  APKs from upstream or other forks can be installed over this one.
 - Install and sign in with your NGA account on first launch.
 - On Android 12+, choose **Settings → Theme Color → Dynamic Colors** for
   wallpaper-based colors, or select a fixed accent in the same picker.
@@ -84,10 +84,16 @@ Both need `protoc`; the first also needs `cargo-ndk` and an Android NDK.
   After the run succeeds, download `app-release` from its summary page and
   extract `LumaGA_<version>.apk`. To also publish a GitHub Release, enable
   **publish_release** when starting the manual run. After unit tests and the
-  release build succeed, CI verifies the APK signature and version, then creates
-  `v<version>` at the built commit and uploads the APK with changelog release
+  release build succeed, CI verifies the APK signature and checks that both
+  version fields exceed the published APK history, not just the latest release.
+  It then creates `v<version>` at the built commit with the APK and changelog
   notes. Leave the option disabled for build-only runs; existing releases are
-  never overwritten.
+  never overwritten. Keep this fork's versions increasing independently of upstream.
+- `scripts/create-release.sh` uses the same published APK history check.
+- Local builds use `yifgu/LumaGA` as the update repository by default. Override
+  it with Gradle's `-PlumaReleaseRepository=owner/repo`. The local release
+  script sets it from origin; CI sets it to the repository running the workflow,
+  where it also publishes releases.
 - [rust.yml](.github/workflows/rust.yml) rebuilds `liblogic.so` for all three
   ABIs and runs the Rust unit tests, on changes under `rust/` or on demand.
 
